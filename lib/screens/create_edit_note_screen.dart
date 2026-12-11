@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 // title, category and description of each note.
 import '../models/personal_note.dart';
 
+import '../services/database_helper.dart';
+
 // Import the reusable Save, Update and Cancel buttons.
 import '../widgets/note_form_buttons.dart';
 
@@ -144,35 +146,47 @@ class _CreateEditNoteScreenState
   //
   // It validates the form, creates a PersonalNote
   // object and returns it to MyNotesScreen.
-  void _saveNote() {
+Future<void> _saveNote() async {
+  // Validate all required form fields.
+  if (!_formKey.currentState!.validate()) {
+    return;
+  }
 
-    // Validate all required fields before saving.
-    //
-    // If any field is empty or invalid, validation
-    // messages appear and the note is not saved.
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
+  try {
+    // Retrieve categories from the SQLite database.
+    final categories =
+        await DatabaseHelper.instance.getCategories();
 
-    // Create a PersonalNote object containing
-    // the information entered by the user.
-    //
-    // trim() removes unnecessary spaces from
-    // the beginning and end of text values.
-    final note = PersonalNote(
-      title: _titleController.text.trim(),
-      category: _selectedCategory!,
-      description: _descriptionController.text.trim(),
-      isExample: false,
+    // Find the selected category and its database ID.
+    final selectedCategory = categories.firstWhere(
+      (category) => category.name == _selectedCategory,
     );
 
-    // Navigator.pop closes the form and returns
-    // the PersonalNote object to MyNotesScreen.
-    //
-    // The parent screen then adds or updates the
-    // note in the shared temporary storage.
+    // Create the note with its category ID.
+    final note = PersonalNote(
+      id: widget.existingNote?.id,
+      title: _titleController.text.trim(),
+      category: selectedCategory.name,
+      categoryId: selectedCategory.id,
+      description: _descriptionController.text.trim(),
+      isExample: widget.existingNote?.isExample ?? false,
+    );
+
+    if (!mounted) return;
+
+    // Return the note to MyNotesScreen.
     Navigator.pop(context, note);
+
+  } catch (e) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Unable to prepare note: $e'),
+      ),
+    );
   }
+}
 
   // ----------------------------------------------------
   // 9. REUSABLE TEXT FIELD DESIGN
