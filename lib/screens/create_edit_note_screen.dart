@@ -706,9 +706,7 @@ Future<void> _saveNote() async {
                       // to wrap on smaller screen sizes.
                       Expanded(
                         child: Text(
-                          'Your note will be saved temporarily '
-                          'during this app session.',
-
+                          'Your personal notes are stored locally on this device using SQLite, even after the application is closed.',
                           style: TextStyle(
                             fontSize: 12,
                             color: AppColors.navy,
