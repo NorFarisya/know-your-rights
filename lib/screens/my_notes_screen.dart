@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 // Shared application colours.
@@ -20,6 +19,8 @@ import 'dashboard_screen.dart';
 import 'explore_rights_screen.dart';
 import 'create_edit_note_screen.dart';
 
+import '../services/auth_service.dart';
+
 // ======================================================
 // KNOW UR RIGHTS - MY NOTES SCREEN
 // ======================================================
@@ -40,7 +41,6 @@ class MyNotesScreen extends StatefulWidget {
 }
 
 class _MyNotesScreenState extends State<MyNotesScreen> {
-
   // ----------------------------------------------------
   // 1. RETRIEVE NOTES FROM SQLITE
   // ----------------------------------------------------
@@ -49,12 +49,20 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
   // to retrieve personal notes from SQLite.
   late Future<List<PersonalNote>> _notesFuture;
 
+  // Retrieves notes belonging to the authenticated user.
+
+  Future<List<PersonalNote>> _loadNotes() async {
+    final userId = AuthService.instance.requireUserId();
+
+    return await DatabaseHelper.instance.getNotesForUser(userId);
+  }
+
   @override
   void initState() {
     super.initState();
 
     // Load saved notes when the screen is opened.
-    _notesFuture = DatabaseHelper.instance.getNotes();
+    _notesFuture = _loadNotes();
   }
 
   // ----------------------------------------------------
@@ -67,7 +75,7 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
     if (!context.mounted) return;
 
     setState(() {
-      _notesFuture = DatabaseHelper.instance.getNotes();
+      _notesFuture = _loadNotes();
     });
   }
 
@@ -79,39 +87,36 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
   // The new note is saved directly into SQLite.
 
   Future<void> _createNote(BuildContext context) async {
-
     final newNote = await Navigator.push<PersonalNote>(
       context,
-      MaterialPageRoute(
-        builder: (_) => const CreateEditNoteScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const CreateEditNoteScreen()),
     );
 
     if (!context.mounted || newNote == null) return;
 
     try {
       // Insert the new note into SQLite.
-      await DatabaseHelper.instance.insertNote(newNote);
+      // Identify the authenticated user.
 
+      final userId = AuthService.instance.requireUserId();
+
+      // Save the note under the user's account.
+
+      await DatabaseHelper.instance.insertNote(newNote, userId: userId);
       if (!context.mounted) return;
 
       // Refresh the notes list from the database.
       _refreshNotes();
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Note saved successfully!'),
-        ),
-      );
-
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Note saved successfully!')));
     } catch (e) {
       if (!context.mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to save note: $e'),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to save note: $e')));
     }
   }
 
@@ -130,67 +135,54 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
   // EDIT EXISTING NOTE
   // ----------------------------------------------------
 
-  Future<void> _editNote(
-    BuildContext context,
-    PersonalNote note,
-  ) async {
-
+  Future<void> _editNote(BuildContext context, PersonalNote note) async {
     final updatedNote = await Navigator.push<PersonalNote>(
       context,
       MaterialPageRoute(
-        builder: (_) => CreateEditNoteScreen(
-          existingNote: note,
-        ),
+        builder: (_) => CreateEditNoteScreen(existingNote: note),
       ),
     );
 
     if (!context.mounted || updatedNote == null) return;
 
     try {
+      // Retrieve the authenticated user's ID.
+
+      final userId = AuthService.instance.requireUserId();
 
       if (updatedNote.id == null) {
-
-        // Insert an example note into SQLite.
-        await DatabaseHelper.instance.insertNote(updatedNote);
-
+        await DatabaseHelper.instance.insertNote(updatedNote, userId: userId);
       } else {
+        final updatedRows = await DatabaseHelper.instance.updateNote(
+          updatedNote,
+          userId: userId,
+        );
 
-        // Update the existing SQLite record.
-        await DatabaseHelper.instance.updateNote(updatedNote);
+        if (updatedRows == 0) {
+          throw const AuthException('Note could not be updated.');
+        }
       }
-
       if (!context.mounted) return;
 
       // Refresh the notes list.
       _refreshNotes();
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Note updated successfully!'),
-        ),
+        const SnackBar(content: Text('Note updated successfully!')),
       );
-
     } catch (e) {
-
       if (!context.mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to update note: $e'),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to update note: $e')));
     }
   }
-
 
   // ----------------------------------------------------
   // DELETE NOTE FROM SQLITE
   // ----------------------------------------------------
-  Future<void> _deleteNote(
-    BuildContext context,
-    PersonalNote note,
-  ) async {
-
+  Future<void> _deleteNote(BuildContext context, PersonalNote note) async {
     // Ask for confirmation before deleting.
     final confirmDelete = await showDialog<bool>(
       context: context,
@@ -204,7 +196,6 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
           ),
 
           actions: [
-
             // Cancel deletion.
             TextButton(
               onPressed: () {
@@ -218,10 +209,7 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
               onPressed: () {
                 Navigator.pop(dialogContext, true);
               },
-              child: const Text(
-                'Delete',
-                style: TextStyle(color: Colors.red),
-              ),
+              child: const Text('Delete', style: TextStyle(color: Colors.red)),
             ),
           ],
         );
@@ -233,15 +221,24 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
     }
 
     try {
-
       // Check whether the note has a database ID.
       if (note.id == null) {
         throw Exception('Note ID is missing.');
       }
+      // Retrieve the currently authenticated user's ID.
 
-      // Delete the selected note from SQLite.
-      final deletedRows =
-          await DatabaseHelper.instance.deleteNote(note.id!);
+      final userId = AuthService.instance.currentUser?.id;
+
+      if (userId == null) {
+        throw const AuthException('Please log in before deleting notes.');
+      }
+
+      // Delete only a note belonging to the current user.
+
+      final deletedRows = await DatabaseHelper.instance.deleteNote(
+        note.id!,
+        userId: userId,
+      );
 
       if (!context.mounted) return;
 
@@ -253,23 +250,16 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
       _refreshNotes();
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Note deleted successfully!'),
-        ),
+        const SnackBar(content: Text('Note deleted successfully!')),
       );
-
     } catch (e) {
-
       if (!context.mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to delete note: $e'),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to delete note: $e')));
     }
   }
-
 
   // ----------------------------------------------------
   // 5. EXPLORE RIGHTS NAVIGATION
@@ -277,28 +267,25 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
 
   // Opens the Explore Rights screen.
   void _openExplore(BuildContext context) {
-
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => ExploreRightsScreen(
+        builder:
+            (_) => ExploreRightsScreen(
+              // Home button returns to Dashboard.
+              onHomeTap: () {
+                Navigator.pushAndRemoveUntil(
+                  context,
+                  MaterialPageRoute(builder: (_) => const DashboardScreen()),
+                  (route) => false,
+                );
+              },
 
-          // Home button returns to Dashboard.
-          onHomeTap: () {
-            Navigator.pushAndRemoveUntil(
-              context,
-              MaterialPageRoute(
-                builder: (_) => const DashboardScreen(),
-              ),
-              (route) => false,
-            );
-          },
-
-          // Notes button returns to My Notes.
-          onNotesTap: () {
-            Navigator.pop(context);
-          },
-        ),
+              // Notes button returns to My Notes.
+              onNotesTap: () {
+                Navigator.pop(context);
+              },
+            ),
       ),
     );
   }
@@ -308,9 +295,7 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
   // ----------------------------------------------------
 
   Color _categoryBackground(String category) {
-
     switch (category) {
-
       case 'Employment':
         return AppColors.employment;
 
@@ -333,9 +318,7 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
   // ----------------------------------------------------
 
   Color _categoryTextColor(String category) {
-
     switch (category) {
-
       case 'Employment':
         return AppColors.brown;
 
@@ -353,31 +336,24 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
 
   @override
   Widget build(BuildContext context) {
-
     return Scaffold(
       backgroundColor: AppColors.background,
 
       // ------------------------------------------------
       // 9. BOTTOM NAVIGATION BAR
       // ------------------------------------------------
-
       bottomNavigationBar: AppBottomNavigation(
         currentIndex: 2,
 
         onTap: (index) {
-
           // HOME - Return to Dashboard.
           if (index == 0) {
-
             Navigator.pushAndRemoveUntil(
               context,
-              MaterialPageRoute(
-                builder: (_) => const DashboardScreen(),
-              ),
+              MaterialPageRoute(builder: (_) => const DashboardScreen()),
               (route) => false,
             );
           }
-
           // EXPLORE - Open Explore Rights.
           else if (index == 1) {
             _openExplore(context);
@@ -388,19 +364,14 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
       // ------------------------------------------------
       // 10. MAIN SCREEN CONTENT
       // ------------------------------------------------
-
       body: SafeArea(
         child: SingleChildScrollView(
-
-          padding: const EdgeInsets.fromLTRB(
-            20, 24, 20, 24,
-          ),
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
 
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
 
             children: [
-
               // My Notes header.
               _buildHeader(),
 
@@ -409,19 +380,14 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
               // ----------------------------------------
               // 11. SAVED NOTES SECTION
               // ----------------------------------------
-
               Row(
-                mainAxisAlignment:
-                    MainAxisAlignment.spaceBetween,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
 
                 children: [
-
                   const Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.start,
 
                     children: [
-
                       Text(
                         'Saved Notes',
                         style: TextStyle(
@@ -435,17 +401,13 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
 
                       Text(
                         'Your personal notes',
-                        style: TextStyle(
-                          fontSize: 12,
-                        ),
+                        style: TextStyle(fontSize: 12),
                       ),
                     ],
                   ),
 
                   // Create Note button.
-                  NoteActionButton(
-                    onPressed: () => _createNote(context),
-                  ),
+                  NoteActionButton(onPressed: () => _createNote(context)),
                 ],
               ),
 
@@ -454,33 +416,22 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
               // ----------------------------------------
               // 12. RETRIEVE NOTES USING FUTUREBUILDER
               // ----------------------------------------
-
               FutureBuilder<List<PersonalNote>>(
-
                 // Retrieve notes directly from SQLite.
                 future: _notesFuture,
 
                 builder: (context, snapshot) {
-
                   // Show loading indicator.
-                  if (snapshot.connectionState ==
-                      ConnectionState.waiting) {
-
-                    return const Center(
-                      child: CircularProgressIndicator(),
-                    );
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
                   }
 
                   // Handle database retrieval errors.
                   if (snapshot.hasError) {
-
                     return const Center(
                       child: Text(
                         'Unable to load notes. Please try again.',
-                        style: TextStyle(
-                          color: AppColors.navy,
-                          fontSize: 13,
-                        ),
+                        style: TextStyle(color: AppColors.navy, fontSize: 13),
                       ),
                     );
                   }
@@ -493,17 +444,13 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
                   // ------------------------------------
 
                   if (savedNotes.isEmpty) {
-
                     return const Padding(
                       padding: EdgeInsets.all(24),
 
                       child: Center(
                         child: Text(
                           'No notes yet. Tap + to create one.',
-                          style: TextStyle(
-                            color: AppColors.navy,
-                            fontSize: 13,
-                          ),
+                          style: TextStyle(color: AppColors.navy, fontSize: 13),
                         ),
                       ),
                     );
@@ -514,24 +461,20 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
                   // ------------------------------------
 
                   return ListView.separated(
-
                     shrinkWrap: true,
 
-                    physics:
-                        const NeverScrollableScrollPhysics(),
+                    physics: const NeverScrollableScrollPhysics(),
 
                     itemCount: savedNotes.length,
 
-                    separatorBuilder: (context, index) =>
-                        const SizedBox(height: 22),
+                    separatorBuilder:
+                        (context, index) => const SizedBox(height: 22),
 
                     itemBuilder: (context, index) {
-
                       // Retrieve each note from SQLite.
                       final note = savedNotes[index];
 
                       return NoteCard(
-
                         // Display note category.
                         category: note.category,
 
@@ -540,12 +483,10 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
                         description: note.description,
 
                         // Apply category background colour.
-                        categoryColor:
-                            _categoryBackground(note.category),
+                        categoryColor: _categoryBackground(note.category),
 
                         // Apply category text colour.
-                        textColor:
-                            _categoryTextColor(note.category),
+                        textColor: _categoryTextColor(note.category),
 
                         // Identify example notes.
                         isExample: note.isExample,
@@ -569,7 +510,6 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
               // ----------------------------------------
               // 15. SQLITE STORAGE INFORMATION
               // ----------------------------------------
-
               _buildInformationCard(),
             ],
           ),
@@ -583,7 +523,6 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
   // ----------------------------------------------------
 
   Widget _buildHeader() {
-
     return Container(
       width: double.infinity,
 
@@ -598,12 +537,7 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
 
         children: [
-
-          Icon(
-            Icons.edit_note,
-            color: AppColors.white,
-            size: 27,
-          ),
+          Icon(Icons.edit_note, color: AppColors.white, size: 27),
 
           SizedBox(width: 10),
 
@@ -612,7 +546,6 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
 
               children: [
-
                 Text(
                   'My Notes',
                   style: TextStyle(
@@ -627,10 +560,7 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
                 Text(
                   'Keep your thoughts and concerns '
                   'in one place.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.white,
-                  ),
+                  style: TextStyle(fontSize: 12, color: AppColors.white),
                 ),
               ],
             ),
@@ -648,7 +578,6 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
   // using the SQLite database.
 
   Widget _buildInformationCard() {
-
     return Container(
       width: double.infinity,
 
@@ -663,12 +592,7 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
 
         children: [
-
-          Icon(
-            Icons.info_outline,
-            size: 21,
-            color: AppColors.navy,
-          ),
+          Icon(Icons.info_outline, size: 21, color: AppColors.navy),
 
           SizedBox(width: 9),
 
@@ -678,10 +602,7 @@ class _MyNotesScreenState extends State<MyNotesScreen> {
               'on this device using SQLite, even after '
               'the application is closed.',
 
-              style: TextStyle(
-                fontSize: 12,
-                color: AppColors.navy,
-              ),
+              style: TextStyle(fontSize: 12, color: AppColors.navy),
             ),
           ),
         ],
