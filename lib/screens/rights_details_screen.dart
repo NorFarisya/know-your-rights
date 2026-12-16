@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/rights_issue.dart';
 import '../models/personal_note.dart';
-import '../services/note_storage_service.dart';
+import '../services/auth_service.dart';
+import '../services/database_helper.dart';
 import '../theme/app_theme.dart';
 import 'my_notes_screen.dart';
 import 'dashboard_screen.dart';
@@ -660,47 +661,99 @@ class RightsDetailsScreen extends StatelessWidget {
   }
 
   // SAVE RIGHTS ISSUE TO MY NOTES
-  void _saveToNotes(BuildContext context) {
+  Future<void> _saveToNotes(BuildContext context) async {
+    try {
+      // Retrieve the currently authenticated user's ID.
+      final userId = AuthService.instance.requireUserId();
 
-    // Access the shared note storage.
-    final storage = NoteStorageService.instance;
+      // Retrieve notes belonging to the current user.
+      final existingNotes =
+          await DatabaseHelper.instance.getNotesForUser(userId);
 
-    // Check whether this issue has already been saved.
-    final alreadySaved = storage.notes.value.any(
-      (note) =>
-          note.title.trim().toLowerCase() ==
-              issue.title.trim().toLowerCase() &&
-          note.category.trim().toLowerCase() ==
-              issue.category.trim().toLowerCase(),
-    );
+      // Check whether this issue has already been saved.
+      final alreadySaved = existingNotes.any(
+        (note) =>
+            note.title.trim().toLowerCase() ==
+                issue.title.trim().toLowerCase() &&
+            note.category.trim().toLowerCase() ==
+                issue.category.trim().toLowerCase(),
+      );
 
-    // Prevent duplicate notes.
-    if (alreadySaved) {
+      // Prevent duplicate notes.
+      if (alreadySaved) {
+        if (!context.mounted) return;
+
+        showMessage(
+          context,
+          'This issue is already saved in My Notes.',
+        );
+        return;
+      }
+
+      // Retrieve the available categories from SQLite.
+      final categories = await DatabaseHelper.instance.getCategories();
+
+      // Match the selected issue with its database category.
+      final normalizedCategory = issue.category.trim().toLowerCase();
+
+      final selectedCategory = categories.firstWhere(
+        (category) {
+          final categoryName = category.name.trim().toLowerCase();
+
+          return normalizedCategory == categoryName ||
+              normalizedCategory.startsWith('$categoryName ');
+        },
+        orElse: () => throw const AuthException(
+          'The selected rights category could not be found.',
+        ),
+      );
+
+      // Ensure that the category has a valid database ID.
+      final categoryId = selectedCategory.id;
+
+      if (categoryId == null) {
+        throw const AuthException(
+          'Invalid rights category.',
+        );
+      }
+
+      // Create a personal note using the selected rights issue.
+      final newNote = PersonalNote(
+        userId: userId,
+        title: issue.title,
+        category: selectedCategory.name,
+        categoryId: categoryId,
+        description: issue.problemOverview.isNotEmpty
+            ? issue.problemOverview
+            : issue.description,
+        isExample: false,
+      );
+
+      // Save the note into SQLite under the authenticated user.
+      await DatabaseHelper.instance.insertNote(
+        newNote,
+        userId: userId,
+      );
+
+      if (!context.mounted) return;
+
+      // Display successful save confirmation.
       showMessage(
         context,
-        'This issue is already saved in My Notes.',
+        'Successfully saved to My Notes!',
       );
-      return;
+    } on AuthException catch (e) {
+      if (!context.mounted) return;
+
+      showMessage(context, e.message);
+    } catch (e) {
+      if (!context.mounted) return;
+
+      showMessage(
+        context,
+        'Failed to save note. Please try again.',
+      );
     }
-
-    // Create a new personal note using the selected issue.
-    final newNote = PersonalNote(
-      title: issue.title,
-      category: issue.category,
-      description: issue.problemOverview.isNotEmpty
-          ? issue.problemOverview
-          : issue.description,
-      isExample: false,
-    );
-
-    // Add the new note to shared temporary storage.
-    storage.addNote(newNote);
-
-    // Display confirmation.
-    showMessage(
-      context,
-      'Successfully saved to My Notes!',
-    );
   }
 
   // ACTION BUTTONS
@@ -719,10 +772,8 @@ class RightsDetailsScreen extends StatelessWidget {
 
         children: [
           // SAVE TO NOTES
-
-          // Currently displays a temporary message because
-          // the save functionality havent connect yet
-
+          // Saves the selected rights issue into the
+          // authenticated user's SQLite personal notes.
 
           Expanded(
             child:SizedBox(
