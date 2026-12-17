@@ -1,19 +1,23 @@
 import 'package:flutter/material.dart';
+
+import '../services/auth_service.dart';
 import 'dashboard_screen.dart';
 
-// StatefulWidget is used because the registration screen
-// manages user input and password visibility.
+// ============================================================
+// KNOW YOUR RIGHTS - REGISTRATION SCREEN
+// ============================================================
+
+// StatefulWidget manages the registration form and user input.
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
 
-  // Creates the state object that manages the registration screen.
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
 
-  // Identifies and manages the registration form for validation.
+  // Identifies the registration form and handles validation.
   final _formKey = GlobalKey<FormState>();
 
   // Stores the full name entered by the user.
@@ -28,15 +32,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final TextEditingController _passwordController =
       TextEditingController();
 
-  // Stores the password entered in the confirmation field.
+  // Stores the password confirmation.
   final TextEditingController _confirmPasswordController =
       TextEditingController();
 
-  // Controls whether the password and confirm password are visible.
+  // Controls password visibility.
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
 
-  // Defines the colour palette used throughout the registration screen.
+  // Tracks whether registration is processing.
+  // Used to display a loading indicator and prevent repeated submissions.
+  bool _isLoading = false;
+
+  // Defines the registration screen colour palette.
   static const Color cream = Color(0xFFFFF8F0);
   static const Color navy = Color(0xFF183F60);
   static const Color blue = Color(0xFF659BC3);
@@ -44,8 +52,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   static const Color grey = Color(0xFF7C858D);
   static const Color white = Color(0xFFFFFDFC);
 
-  // Releases all text controllers when the screen is removed
-  // to prevent unnecessary memory usage.
+  // Releases text controllers when the screen is removed.
   @override
   void dispose() {
     _nameController.dispose();
@@ -55,7 +62,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  // Displays a SnackBar message to provide feedback to the user.
+  // Displays messages to inform users about registration results.
   void _showMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -66,53 +73,118 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-// Checks the registration form and navigates to Dashboard
-// when all entered information is valid.
-void _register() {
-  if (_formKey.currentState!.validate()) {
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const DashboardScreen(),
-      ),
-    );
-  }
-}
+  // ==========================================================
+  // USER REGISTRATION AND AUTHENTICATION
+  // ==========================================================
 
-  // Creates a reusable input field decoration.
-  // This keeps the appearance of all registration fields consistent.
+  // Validates the form and registers a new user through AuthService.
+  Future<void> _register() async {
+
+    // Stops registration if any form validation fails.
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    // Activates the loading indicator.
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+
+      // Sends the user's details to the authentication service.
+      // AuthService handles:
+      // 1. Email validation.
+      // 2. Minimum 8-character password requirement.
+      // 3. Duplicate email checking.
+      // 4. Password hashing and salt generation.
+      // 5. Saving the account into the SQLite database.
+      // 6. Creating the authenticated user session.
+
+      await AuthService.instance.register(
+        fullName: _nameController.text.trim(),
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+
+      // Checks whether this screen is still active.
+      if (!mounted) return;
+
+      // Displays a successful registration message.
+      _showMessage('Account created successfully!');
+
+      // Opens the dashboard only after successful registration.
+      // Removes the previous registration screen from navigation.
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const DashboardScreen(),
+        ),
+        (route) => false,
+      );
+
+    } catch (e) {
+
+      // Checks whether the screen is still active.
+      if (!mounted) return;
+
+      // Displays errors returned by AuthService.
+      // Examples:
+      // - Account already exists.
+      // - Invalid email address.
+      // - Password must contain at least 8 characters.
+      _showMessage(e.toString());
+
+    } finally {
+
+      // Stops the loading indicator after registration finishes.
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  // ==========================================================
+  // REUSABLE INPUT FIELD DESIGN
+  // ==========================================================
+
+  // Creates consistent decorations for registration input fields.
   InputDecoration _fieldDecoration(
     String hint,
     IconData icon,
   ) {
     return InputDecoration(
-      // Displays placeholder text inside the input field.
+
+      // Displays placeholder text.
       hintText: hint,
+
       hintStyle: const TextStyle(
         color: grey,
         fontSize: 14,
       ),
 
-      // Displays an icon at the beginning of the input field.
+      // Displays an icon at the beginning of the field.
       prefixIcon: Icon(icon, color: navy),
 
-      // Applies a background colour to the input field.
+      // Defines the input field background.
       filled: true,
       fillColor: white,
 
-      // Adds internal spacing around the input text.
+      // Adds spacing inside the input field.
       contentPadding: const EdgeInsets.symmetric(
         horizontal: 16,
         vertical: 18,
       ),
 
-      // Defines the border when the input field is not selected.
+      // Defines the normal border.
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(17),
         borderSide: const BorderSide(color: borderBlue),
       ),
 
-      // Changes the border appearance when the input field is selected.
+      // Defines the border when the field is selected.
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(17),
         borderSide: const BorderSide(
@@ -121,13 +193,12 @@ void _register() {
         ),
       ),
 
-      // Displays a red border when the input contains an error.
+      // Displays a red border when validation fails.
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(17),
         borderSide: const BorderSide(color: Colors.redAccent),
       ),
 
-      // Maintains the error border when an invalid field is selected.
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(17),
         borderSide: const BorderSide(color: Colors.redAccent),
@@ -135,42 +206,11 @@ void _register() {
     );
   }
 
-  // Creates reusable social registration buttons for Google and Apple.
-  Widget _socialButton(IconData icon, String label) {
-    return Expanded(
-      child: OutlinedButton.icon(
-        // Displays a message because social registration is not connected yet.
-        onPressed: () {
-          _showMessage('$label sign-up will be connected later.');
-        },
+  // ==========================================================
+  // REUSABLE PASSWORD FIELD
+  // ==========================================================
 
-        // Displays the social platform icon.
-        icon: Icon(icon, color: navy, size: 25),
-
-        // Displays the name of the social registration option.
-        label: Text(
-          label,
-          style: const TextStyle(
-            color: navy,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-
-        // Defines the appearance and shape of the social registration button.
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 53),
-          backgroundColor: white,
-          side: const BorderSide(color: borderBlue),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(17),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // Creates a reusable password input field.
-  // The same function is used for both password and confirm password.
+  // Creates password fields with visibility controls and validation.
   Widget _passwordField({
     required String hint,
     required bool obscure,
@@ -179,21 +219,22 @@ void _register() {
     required String? Function(String?) validator,
   }) {
     return TextFormField(
-      // Connects the field to its corresponding text controller.
+
+      // Connects the field to its controller.
       controller: controller,
 
-      // Hides the password characters when enabled.
+      // Hides password characters when enabled.
       obscureText: obscure,
 
       decoration: _fieldDecoration(
         hint,
         Icons.lock_outline_rounded,
       ).copyWith(
-        // Adds a button to show or hide the password.
+
+        // Adds the show/hide password button.
         suffixIcon: IconButton(
           onPressed: toggle,
 
-          // Changes the icon according to password visibility.
           icon: Icon(
             obscure
                 ? Icons.visibility_off_outlined
@@ -203,42 +244,49 @@ void _register() {
         ),
       ),
 
-      // Applies the validation rules provided when calling this function.
+      // Applies the validation rules.
       validator: validator,
     );
   }
 
-  // Builds and displays the registration screen layout.
+  // ==========================================================
+  // REGISTRATION SCREEN USER INTERFACE
+  // ==========================================================
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: cream,
+
       body: SafeArea(
         child: Center(
-          // Limits the screen width to maintain a suitable layout.
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 430),
+
+            // Allows the registration form to scroll on smaller screens.
             child: SingleChildScrollView(
-              // Adds spacing around the registration screen content.
               padding: const EdgeInsets.symmetric(
                 horizontal: 25,
                 vertical: 12,
               ),
 
-              // Connects the input fields to the form validation system.
+              // Connects the fields to the form validation system.
               child: Form(
                 key: _formKey,
+
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
 
-                    // Provides a back button to return to the previous screen.
+                    // Back button returns to the previous screen.
                     Align(
                       alignment: Alignment.centerLeft,
                       child: IconButton(
-                        onPressed: () {
-                          Navigator.pop(context);
-                        },
+                        onPressed: _isLoading
+                            ? null
+                            : () {
+                                Navigator.pop(context);
+                              },
                         icon: const Icon(
                           Icons.arrow_back_ios_new_rounded,
                           color: navy,
@@ -264,7 +312,7 @@ void _register() {
 
                     const SizedBox(height: 5),
 
-                    // Displays the main heading of the registration screen.
+                    // Main registration heading.
                     const Text(
                       'Create Account',
                       textAlign: TextAlign.center,
@@ -277,7 +325,7 @@ void _register() {
 
                     const SizedBox(height: 7),
 
-                    // Displays a short message below the registration heading.
+                    // Registration subtitle.
                     const Text(
                       'Join us and start exploring your rights.',
                       textAlign: TextAlign.center,
@@ -290,7 +338,8 @@ void _register() {
 
                     const SizedBox(height: 27),
 
-                    // Displays the label for the full name input field.
+                    // FULL NAME FIELD
+
                     const Text(
                       'Full Name',
                       style: TextStyle(
@@ -302,31 +351,31 @@ void _register() {
 
                     const SizedBox(height: 9),
 
-                    // Allows the user to enter their full name.
                     TextFormField(
                       controller: _nameController,
 
-                      // Automatically capitalises the first letter of each word.
+                      // Capitalises the first letter of each word.
                       textCapitalization: TextCapitalization.words,
 
-                      // Applies the reusable input field decoration.
                       decoration: _fieldDecoration(
                         'Enter your full name',
                         Icons.person_outline_rounded,
                       ),
 
-                      // Checks whether the user has entered their full name.
+                      // Checks whether the name is provided.
                       validator: (value) {
                         if (value == null || value.trim().isEmpty) {
                           return 'Please enter your full name.';
                         }
+
                         return null;
                       },
                     ),
 
                     const SizedBox(height: 18),
 
-                    // Displays the label for the email input field.
+                    // EMAIL ADDRESS FIELD
+
                     const Text(
                       'Email Address',
                       style: TextStyle(
@@ -338,26 +387,23 @@ void _register() {
 
                     const SizedBox(height: 9),
 
-                    // Allows the user to enter their email address.
                     TextFormField(
                       controller: _emailController,
 
                       // Opens an email-friendly keyboard.
                       keyboardType: TextInputType.emailAddress,
 
-                      // Applies the reusable input field decoration.
                       decoration: _fieldDecoration(
                         'Enter your email address',
                         Icons.email_outlined,
                       ),
 
-                      // Checks whether the entered email address is valid.
+                      // Validates the email address format.
                       validator: (value) {
                         if (value == null || value.trim().isEmpty) {
                           return 'Please enter your email address.';
                         }
 
-                        // Uses a regular expression to check the email format.
                         if (!RegExp(
                           r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
                         ).hasMatch(value.trim())) {
@@ -370,7 +416,8 @@ void _register() {
 
                     const SizedBox(height: 18),
 
-                    // Displays the label for the password input field.
+                    // PASSWORD FIELD
+
                     const Text(
                       'Password',
                       style: TextStyle(
@@ -382,28 +429,26 @@ void _register() {
 
                     const SizedBox(height: 9),
 
-                    // Creates the password field using the reusable function.
                     _passwordField(
                       hint: 'Create a password',
                       obscure: _obscurePassword,
                       controller: _passwordController,
 
-                      // Updates password visibility when the eye icon is pressed.
+                      // Changes password visibility.
                       toggle: () {
                         setState(() {
                           _obscurePassword = !_obscurePassword;
                         });
                       },
 
-                      // Checks whether the password meets the required conditions.
+                      // Requires a minimum of 8 characters.
                       validator: (value) {
                         if (value == null || value.isEmpty) {
                           return 'Please create a password.';
                         }
 
-                        // Ensures the password contains at least six characters.
-                        if (value.length < 6) {
-                          return 'Password must contain at least 6 characters.';
+                        if (value.length < 8) {
+                          return 'Password must contain at least 8 characters.';
                         }
 
                         return null;
@@ -412,7 +457,8 @@ void _register() {
 
                     const SizedBox(height: 18),
 
-                    // Displays the label for the confirm password input field.
+                    // CONFIRM PASSWORD FIELD
+
                     const Text(
                       'Confirm Password',
                       style: TextStyle(
@@ -424,13 +470,12 @@ void _register() {
 
                     const SizedBox(height: 9),
 
-                    // Creates the confirm password field using the reusable function.
                     _passwordField(
                       hint: 'Confirm your password',
                       obscure: _obscureConfirmPassword,
                       controller: _confirmPasswordController,
 
-                      // Updates confirm password visibility when the eye icon is pressed.
+                      // Changes confirmation password visibility.
                       toggle: () {
                         setState(() {
                           _obscureConfirmPassword =
@@ -438,7 +483,7 @@ void _register() {
                         });
                       },
 
-                      // Checks whether the confirmation matches the original password.
+                      // Checks whether both passwords match.
                       validator: (value) {
                         if (value == null || value.isEmpty) {
                           return 'Please confirm your password.';
@@ -454,77 +499,65 @@ void _register() {
 
                     const SizedBox(height: 25),
 
-                    // Creates the main Create Account button.
+                    // ==================================================
+                    // CREATE ACCOUNT BUTTON
+                    // ==================================================
+
                     SizedBox(
                       height: 57,
                       child: ElevatedButton(
-                        // Calls the registration function when the button is pressed.
-                        onPressed: _register,
+
+                        // Prevents repeated submissions while loading.
+                        // Calls the registration function when pressed.
+                        onPressed: _isLoading ? null : _register,
+
                         style: ElevatedButton.styleFrom(
                           backgroundColor: navy,
                           foregroundColor: Colors.white,
+
+                          disabledBackgroundColor:
+                              navy.withValues(alpha: 0.7),
+
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(19),
                           ),
                         ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              'Create Account',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.bold,
+
+                        // Displays a loading indicator during registration.
+                        // Otherwise, displays the Create Account button.
+                        child: _isLoading
+                            ? const SizedBox(
+                                height: 24,
+                                width: 24,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2.5,
+                                ),
+                              )
+                            : const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    'Create Account',
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  SizedBox(width: 17),
+                                  Icon(Icons.arrow_forward_rounded),
+                                ],
                               ),
-                            ),
-                            SizedBox(width: 17),
-                            Icon(Icons.arrow_forward_rounded),
-                          ],
-                        ),
                       ),
                     ),
 
                     const SizedBox(height: 27),
 
-                    // Separates regular registration from social registration options.
-                    const Row(
-                      children: [
-                        Expanded(child: Divider(color: borderBlue)),
-                        Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 12),
-                          child: Text(
-                            'OR SIGN UP WITH',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: navy,
-                              letterSpacing: 1,
-                            ),
-                          ),
-                        ),
-                        Expanded(child: Divider(color: borderBlue)),
-                      ],
-                    ),
+                    // ==================================================
+                    // LOGIN NAVIGATION
+                    // ==================================================
 
-                    const SizedBox(height: 20),
-
-                    // Displays Google and Apple registration buttons.
-                    Row(
-                      children: [
-                        _socialButton(
-                          Icons.g_mobiledata_rounded,
-                          'Google',
-                        ),
-                        const SizedBox(width: 13),
-                        _socialButton(
-                          Icons.apple,
-                          'Apple',
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 27),
-
-                    // Provides a link for users who already have an account.
+                    // Provides navigation for existing users.
                     Center(
                       child: Wrap(
                         alignment: WrapAlignment.center,
@@ -534,11 +567,13 @@ void _register() {
                             style: TextStyle(color: grey),
                           ),
 
-                          // Returns the user to the previous screen when Log In is selected.
                           GestureDetector(
-                            onTap: () {
-                              Navigator.pop(context);
-                            },
+                            onTap: _isLoading
+                                ? null
+                                : () {
+                                    Navigator.pop(context);
+                                  },
+
                             child: const Text(
                               'Log In',
                               style: TextStyle(
@@ -554,7 +589,7 @@ void _register() {
 
                     const SizedBox(height: 30),
 
-                    // Displays the application's tagline at the bottom.
+                    // Displays the application tagline.
                     const Text(
                       'Know Your Rights. Empower Yourself.',
                       textAlign: TextAlign.center,
