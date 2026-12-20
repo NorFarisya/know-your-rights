@@ -23,7 +23,6 @@ class AppUser {
 
   // Stores the registered user's email address.
   final String email;
-
   
   // 2. APP USER CONSTRUCTOR
 
@@ -31,7 +30,6 @@ class AppUser {
 
   
   // 3. CONVERT USER OBJECT TO DATABASE MAP
-  
 
   // Converts the user's identity information into a map
   // that can be used by SQLite database operations.
@@ -46,7 +44,6 @@ class AppUser {
 
   
   // 4. CONVERT DATABASE MAP TO USER OBJECT
-
   // Converts a retrieved SQLite record into an AppUser
   // object that can be used throughout the application.
 

@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 
 // Shared colours and styling for the app is all here, we just reuse
 class AppTheme {
-
   // Official Canva colour palette.
   static const Color beaver = Color(0xFF90725D);
   static const Color starkWhite = Color(0xFFEBDBCB);

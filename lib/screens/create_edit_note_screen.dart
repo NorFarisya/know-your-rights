@@ -566,8 +566,7 @@ Future<void> _saveNote() async {
 
                   // Display the selected category
                   // when creating or editing a note.
-                  value: _selectedCategory,
-
+                 initialValue: _selectedCategory,
                   // Allow the dropdown to use the
                   // available horizontal space.
                   isExpanded: true,
