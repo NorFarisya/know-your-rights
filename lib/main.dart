@@ -1,10 +1,6 @@
-
 // flutter run -d emulator-5554
 
 import 'package:flutter/material.dart';
-
-// Import the SQLite database helper.
-import 'services/database_helper.dart';
 
 // Import the shared application theme created by Sai.
 import 'theme/app_theme.dart';
@@ -17,10 +13,6 @@ void main() async {
   // Initialize Flutter before accessing native plugins.
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Test SQLite database initialization.
-  await DatabaseHelper.instance.testDatabaseConnection();
-
-  
   // Launch the application.
   runApp(const MyApp());
 }

@@ -1,53 +1,45 @@
+import 'package:flutter/foundation.dart';
 
-// Import SQLite package for local database operations.
 import 'package:sqflite/sqflite.dart';
-
-// Import path package to construct the database file path.
 import 'package:path/path.dart';
 
-// Import model classes for database mapping.
+import '../models/app_user.dart';
 import '../models/personal_note.dart';
 import '../models/rights_category.dart';
 
 // ======================================================
 // KNOW YOUR RIGHTS - DATABASE HELPER
 // ======================================================
-// This class manages the local SQLite database.
-//
-// It creates the database, defines the related tables
-// and manages all CRUD operations for the application.
-//
-// A singleton pattern ensures that the application
-// uses one shared DatabaseHelper instance.
 
 class DatabaseHelper {
   // ----------------------------------------------------
   // 1. SINGLETON INSTANCE
   // ----------------------------------------------------
 
-  // Private constructor prevents unnecessary instances.
   DatabaseHelper._();
 
-  // Shared DatabaseHelper instance.
   static final DatabaseHelper instance = DatabaseHelper._();
 
   // ----------------------------------------------------
   // 2. DATABASE CONFIGURATION
   // ----------------------------------------------------
 
-  static const String _databaseName = 'know_your_rights.db';
+  // Uses a separate SQLite database during backend testing.
+  // The normal application database remains unchanged.
 
-  static const int _databaseVersion = 1;
+  static const String _databaseName =
+      bool.fromEnvironment('KYR_BACKEND_TEST')
+          ? 'know_your_rights_backend_test.db'
+          : 'know_your_rights.db';
 
-  // Stores the database initialization Future.
+  // Version 2 introduces user authentication and ownership.
+  static const int _databaseVersion = 2;
+
   Future<Database>? _database;
 
   // ----------------------------------------------------
   // 3. GET DATABASE
   // ----------------------------------------------------
-
-  // Opens the database if it has not been initialized.
-  // Otherwise, returns the existing database connection.
 
   Future<Database> get database {
     return _database ??= _initializeDatabase();
@@ -58,30 +50,22 @@ class DatabaseHelper {
   // ----------------------------------------------------
 
   Future<Database> _initializeDatabase() async {
-    // Retrieve the database directory on the device.
     final databaseDirectory = await getDatabasesPath();
 
-    // Construct the complete database file path.
-    final databasePath = join(
-      databaseDirectory,
-      _databaseName,
-    );
+    final databasePath = join(databaseDirectory, _databaseName);
 
-    // Open the existing database or create a new one.
     return await openDatabase(
       databasePath,
       version: _databaseVersion,
       onConfigure: _configureDatabase,
       onCreate: _createDatabase,
+      onUpgrade: _upgradeDatabase,
     );
   }
 
   // ----------------------------------------------------
   // 5. ENABLE FOREIGN KEY SUPPORT
   // ----------------------------------------------------
-
-  // Ensures that every personal note references
-  // a valid category in the categories table.
 
   Future<void> _configureDatabase(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -91,12 +75,7 @@ class DatabaseHelper {
   // 6. CREATE DATABASE TABLES
   // ----------------------------------------------------
 
-  // Runs when the database is created for the first time.
-
-  Future<void> _createDatabase(
-    Database db,
-    int version,
-  ) async {
+  Future<void> _createDatabase(Database db, int version) async {
     // TABLE 1: CATEGORIES
 
     await db.execute('''
@@ -106,311 +85,335 @@ class DatabaseHelper {
       )
     ''');
 
-    // TABLE 2: PERSONAL NOTES
-    // category_id references the categories table,
-    // establishing a one-to-many relationship.
+    // TABLE 2: USERS
+
+    await db.execute('''
+      CREATE TABLE users (
+        user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        full_name TEXT NOT NULL,
+        email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    ''');
+
+    // TABLE 3: PERSONAL NOTES
 
     await db.execute('''
       CREATE TABLE personal_notes (
         note_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
         title TEXT NOT NULL,
         description TEXT NOT NULL,
         category_id INTEGER NOT NULL,
         is_example INTEGER NOT NULL DEFAULT 0
           CHECK (is_example IN (0, 1)),
+
+        FOREIGN KEY (user_id)
+          REFERENCES users(user_id)
+          ON DELETE CASCADE,
+
         FOREIGN KEY (category_id)
           REFERENCES categories(category_id)
       )
     ''');
 
+    // Index improves retrieval of notes by user ID.
+
+    await db.execute('''
+      CREATE INDEX idx_personal_notes_user_id
+      ON personal_notes(user_id)
+    ''');
+
     // Insert the default rights categories.
+
     await _insertDefaultCategories(db);
   }
 
   // ----------------------------------------------------
-  // 7. INSERT DEFAULT CATEGORIES
+  // 7. DATABASE VERSION MIGRATION
   // ----------------------------------------------------
 
-  Future<void> _insertDefaultCategories(Database db) async {
-    final categories = [
-      'Employment',
-      'Consumer',
-      'Digital',
-      'Housing',
-    ];
+  // Upgrades existing version 1 databases to version 2.
+  //
+  // Existing categories and personal notes are preserved.
+  // Existing notes receive NULL user_id because they
+  // were created before user registration was introduced.
 
-    for (final category in categories) {
-      await db.insert(
-        'categories',
-        {'name': category},
-      );
+  Future<void> _upgradeDatabase(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    if (oldVersion < 2) {
+      // Create the new users table.
+
+      await db.execute('''
+        CREATE TABLE users (
+          user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          full_name TEXT NOT NULL,
+          email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          password_hash TEXT NOT NULL,
+          password_salt TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      ''');
+
+      // Add user ownership to the existing notes table.
+
+      await db.execute('''
+        ALTER TABLE personal_notes
+        ADD COLUMN user_id INTEGER
+        REFERENCES users(user_id)
+        ON DELETE CASCADE
+      ''');
+
+      // Create an index for user-specific note retrieval.
+
+      await db.execute('''
+        CREATE INDEX idx_personal_notes_user_id
+        ON personal_notes(user_id)
+      ''');
     }
   }
 
   // ----------------------------------------------------
-  // 8. RETRIEVE RIGHTS CATEGORIES
+  // 8. INSERT DEFAULT CATEGORIES
   // ----------------------------------------------------
 
-  // Retrieves all available categories from SQLite.
-  // Each record is converted into a RightsCategory object.
+  Future<void> _insertDefaultCategories(Database db) async {
+    final categories = ['Employment', 'Consumer', 'Digital', 'Housing'];
+
+    for (final category in categories) {
+      await db.insert('categories', {'name': category});
+    }
+  }
+
+  // ----------------------------------------------------
+  // 9. USER AUTHENTICATION DATABASE OPERATIONS
+  // ----------------------------------------------------
+
+  // Registers a new user in the SQLite database.
+  // The password hash and salt are generated by AuthService.
+
+  Future<int> insertUser(
+    AppUser user, {
+    required String passwordHash,
+    required String passwordSalt,
+  }) async {
+    final db = await database;
+
+    final values = user.toMap();
+
+    // Allow SQLite to generate the user's primary key.
+    values.remove('user_id');
+
+    // Add the protected password information.
+    values['password_hash'] = passwordHash;
+    values['password_salt'] = passwordSalt;
+
+    return await db.insert(
+      'users',
+      values,
+      conflictAlgorithm: ConflictAlgorithm.abort,
+    );
+  }
+
+  // Retrieves a registered user by email address.
+  // Parameterised queries prevent SQL injection.
+
+  Future<Map<String, dynamic>?> getUserByEmail(String email) async {
+    final db = await database;
+
+    final records = await db.query(
+      'users',
+      where: 'email = ?',
+      whereArgs: [email.trim().toLowerCase()],
+      limit: 1,
+    );
+
+    if (records.isEmpty) {
+      return null;
+    }
+
+    return records.first;
+  }
+
+  // ----------------------------------------------------
+  // 10. RETRIEVE RIGHTS CATEGORIES
+  // ----------------------------------------------------
 
   Future<List<RightsCategory>> getCategories() async {
     final db = await database;
 
-    final List<Map<String, dynamic>> records =
-        await db.query(
-      'categories',
-      orderBy: 'category_id ASC',
-    );
+    final records = await db.query('categories', orderBy: 'category_id ASC');
 
-    return records
-        .map((record) => RightsCategory.fromMap(record))
-        .toList();
+    return records.map((record) => RightsCategory.fromMap(record)).toList();
   }
 
   // ----------------------------------------------------
-  // 9. CREATE - INSERT A NEW PERSONAL NOTE
+  // 11. CREATE - INSERT PERSONAL NOTE
   // ----------------------------------------------------
 
-  // Inserts a new note into the personal_notes table.
-  // SQLite automatically assigns a unique note ID.
+  // Saves a note belonging to the authenticated user.
 
-  Future<int> insertNote(PersonalNote note) async {
+  Future<int> insertNote(PersonalNote note, {required int userId}) async {
     final db = await database;
 
-    // Every saved note must reference a category.
     if (note.categoryId == null) {
       throw ArgumentError('A valid category is required.');
     }
 
-    // Convert the Dart object into database values.
     final values = note.toMap();
 
-    // Allow SQLite to generate the new primary key.
+    // Allow SQLite to generate the note ID.
     values.remove('note_id');
 
-    // Insert the note and return its generated ID.
-    return await db.insert(
-      'personal_notes',
-      values,
-    );
+    // Assign the note to the authenticated user.
+    values['user_id'] = userId;
+
+    return await db.insert('personal_notes', values);
   }
 
   // ----------------------------------------------------
-  // 10. READ - RETRIEVE ALL PERSONAL NOTES
+  // 12. READ - RETRIEVE USER'S PERSONAL NOTES
   // ----------------------------------------------------
 
-  // Retrieves saved notes together with their category names.
-  //
-  // INNER JOIN connects personal_notes and categories
-  // using their shared category_id.
+  // Retrieves only the notes belonging to the
+  // authenticated user's account.
 
-  Future<List<PersonalNote>> getNotes() async {
+  Future<List<PersonalNote>> getNotesForUser(int userId) async {
     final db = await database;
 
-    final List<Map<String, dynamic>> records =
-        await db.rawQuery('''
+    final records = await db.rawQuery(
+      '''
       SELECT
         personal_notes.note_id,
+        personal_notes.user_id,
         personal_notes.title,
         personal_notes.description,
         personal_notes.category_id,
         personal_notes.is_example,
         categories.name AS category_name
-      FROM personal_notes
-      INNER JOIN categories
-        ON personal_notes.category_id = categories.category_id
-      ORDER BY personal_notes.note_id DESC
-    ''');
 
-    // Convert each database record into a PersonalNote.
-    return records
-        .map((record) => PersonalNote.fromMap(record))
-        .toList();
+      FROM personal_notes
+
+      INNER JOIN categories
+        ON personal_notes.category_id =
+           categories.category_id
+
+      WHERE personal_notes.user_id = ?
+
+      ORDER BY personal_notes.note_id DESC
+    ''',
+      [userId],
+    );
+
+    return records.map((record) => PersonalNote.fromMap(record)).toList();
   }
 
   // ----------------------------------------------------
-  // 11. UPDATE - EDIT AN EXISTING PERSONAL NOTE
+  // 13. UPDATE - EDIT PERSONAL NOTE
   // ----------------------------------------------------
 
-  // Updates a note using its unique database ID.
-  // Parameterised queries identify the correct record.
+  // Updates a note only when it belongs to
+  // the authenticated user.
 
-  Future<int> updateNote(PersonalNote note) async {
+  Future<int> updateNote(PersonalNote note, {required int userId}) async {
     final db = await database;
 
-    // An existing note must have a database ID.
     if (note.id == null) {
-      throw ArgumentError('Note ID is required for updating.');
+      throw ArgumentError('Note ID is required.');
     }
 
-    // Every saved note must reference a category.
     if (note.categoryId == null) {
       throw ArgumentError('A valid category is required.');
     }
 
     final values = note.toMap();
 
-    // The primary key should not be modified.
+    // Prevent modification of the note ID and owner.
     values.remove('note_id');
+    values.remove('user_id');
 
-    // Update only the selected note.
     return await db.update(
       'personal_notes',
       values,
-      where: 'note_id = ?',
-      whereArgs: [note.id],
+      where: 'note_id = ? AND user_id = ?',
+      whereArgs: [note.id, userId],
     );
   }
 
   // ----------------------------------------------------
-  // 12. DELETE - REMOVE A PERSONAL NOTE
+  // 14. DELETE - REMOVE PERSONAL NOTE
   // ----------------------------------------------------
 
-  // Permanently removes a selected note from SQLite
-  // using its unique database ID.
+  // A user can only delete notes belonging to their account.
 
-  Future<int> deleteNote(int id) async {
+  Future<int> deleteNote(int id, {required int userId}) async {
     final db = await database;
 
     return await db.delete(
       'personal_notes',
-      where: 'note_id = ?',
-      whereArgs: [id],
+      where: 'note_id = ? AND user_id = ?',
+      whereArgs: [id, userId],
     );
   }
 
   // ----------------------------------------------------
-  // 13. DATABASE CONNECTION TEST
+  // 15. DATABASE CONNECTION TEST
   // ----------------------------------------------------
+
+  // Verifies database initialization, database version,
+  // available tables and foreign key support.
+  //
+  // Only record counts are retrieved for diagnostics.
 
   Future<void> testDatabaseConnection() async {
     final db = await database;
 
-    final tables = await db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table'",
+    final tables = await db.rawQuery('''
+      SELECT name
+      FROM sqlite_master
+      WHERE type = 'table'
+      ORDER BY name
+    ''');
+
+    // Retrieve the number of records in each table.
+
+    final categories = await db.rawQuery(
+      'SELECT COUNT(*) AS count FROM categories',
     );
 
-    final categories = await db.query('categories');
+    final users = await db.rawQuery('SELECT COUNT(*) AS count FROM users');
 
-    final notes = await db.query('personal_notes');
-
-    final foreignKeys = await db.rawQuery(
-      'PRAGMA foreign_keys',
+    final notes = await db.rawQuery(
+      'SELECT COUNT(*) AS count FROM personal_notes',
     );
 
-    print('DATABASE INITIALIZED SUCCESSFULLY');
-    print('Database path: ${db.path}');
-    print('Database tables: $tables');
-    print('Available categories: $categories');
-    print('Personal notes: ${notes.length} record(s)');
-    print('Foreign key status: $foreignKeys');
-  }
+    // Verify that foreign key support is enabled.
 
-  // ----------------------------------------------------
-  // 14. TEMPORARY CRUD TEST
-  // ----------------------------------------------------
+    final foreignKeys = await db.rawQuery('PRAGMA foreign_keys');
 
-  // Tests all four database operations before connecting
-  // them to the application interface.
-  //
-  // The temporary test note is removed after testing.
+    // Retrieve the current database version.
 
-  Future<void> testCRUDOperations() async {
-    int? testNoteId;
+    final version = await db.rawQuery('PRAGMA user_version');
 
-    try {
-      print('========== CRUD TEST STARTED ==========');
+    debugPrint('======================================');
+    debugPrint('DATABASE INITIALIZED SUCCESSFULLY');
+    debugPrint('======================================');
 
-      // Retrieve available categories from SQLite.
-      final categories = await getCategories();
+    debugPrint('Database path: ${db.path}');
+    debugPrint('Database version: $version');
+    debugPrint('Database tables: $tables');
 
-      final category = categories.firstWhere(
-        (item) => item.name == 'Employment',
-      );
+    debugPrint('Categories: ${categories.first['count']}');
+    debugPrint('Registered users: ${users.first['count']}');
+    debugPrint('Personal notes: ${notes.first['count']}');
 
-      // CREATE
-      final newNote = PersonalNote(
-        title: 'SQLite Test Note',
-        category: category.name,
-        categoryId: category.id,
-        description: 'Testing local database storage.',
-      );
+    debugPrint('Foreign key status: $foreignKeys');
 
-      final insertedId = await insertNote(newNote);
-      testNoteId = insertedId;
-
-      print('CREATE SUCCESS: Note ID = $insertedId');
-
-      // READ
-      final savedNotes = await getNotes();
-
-      final savedNote = savedNotes.firstWhere(
-        (note) => note.id == insertedId,
-      );
-
-      if (savedNote.title != newNote.title ||
-          savedNote.description != newNote.description ||
-          savedNote.categoryId != newNote.categoryId ||
-          savedNote.category != newNote.category) {
-        throw StateError('Saved note does not match.');
-      }
-
-      print('READ SUCCESS: ${savedNote.title}');
-      print('Category: ${savedNote.category}');
-      print('Description: ${savedNote.description}');
-
-      // UPDATE
-      final updatedNote = PersonalNote(
-        id: insertedId,
-        title: 'Updated SQLite Test Note',
-        category: category.name,
-        categoryId: category.id,
-        description: 'Database update successful.',
-      );
-
-      final updatedRows = await updateNote(updatedNote);
-
-      final notesAfterUpdate = await getNotes();
-
-      final verifiedNote = notesAfterUpdate.firstWhere(
-        (note) => note.id == insertedId,
-      );
-
-      if (updatedRows != 1 ||
-          verifiedNote.title != updatedNote.title ||
-          verifiedNote.description != updatedNote.description) {
-        throw StateError('Note update verification failed.');
-      }
-
-      print('UPDATE SUCCESS: $updatedRows row updated');
-      print('Updated title: ${verifiedNote.title}');
-
-      // DELETE
-      final deletedRows = await deleteNote(insertedId);
-
-      final remainingNotes = await getNotes();
-
-      final noteStillExists = remainingNotes.any(
-        (note) => note.id == insertedId,
-      );
-
-      if (deletedRows != 1 || noteStillExists) {
-        throw StateError('Note deletion verification failed.');
-      }
-
-      // The temporary test record has been removed.
-      testNoteId = null;
-
-      print('DELETE SUCCESS: $deletedRows row deleted');
-      print('Test note still exists: $noteStillExists');
-
-      print('ALL FOUR CRUD OPERATIONS PASSED');
-    } finally {
-      // Remove only the temporary test record if a test fails.
-      if (testNoteId != null) {
-        await deleteNote(testNoteId);
-      }
-    }
+    debugPrint('======================================');
   }
 }
